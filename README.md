@@ -8,6 +8,7 @@ you too. Everything here is under the MIT license.
 | [`rst`](rst) | Repo status: reports, pulls, or pushes every git repo in a folder at once | macOS, Linux |
 | [`o`](o) | Opens an app by a short alias: `o vsc .`, `o chrome example.com` | macOS |
 | [`fh`](fh) | Opens a folder in Finder: `fh`, `fh ~/Downloads` | macOS |
+| [`clean`](clean) | Stops background processes that slow a Mac down, and restarts Plex | macOS |
 | [`mau-watcher/`](mau-watcher/) | Stops the Microsoft AutoUpdate popup from appearing | macOS |
 
 ## Install
@@ -70,3 +71,19 @@ for `open`, so running it opens nothing.
 ## fh
 
 `fh` opens the current folder in Finder, and `fh <folder>` opens that one.
+
+## clean
+
+`clean` stops a handful of macOS background processes that are known for
+slowing a Mac down: Microsoft AutoUpdate, Photos' `mediaanalysisd`, and two of
+Spotlight's indexers, `corespotlightd` and `spotlightknowledged.updater`. Then
+it restarts Plex Media Server, if that is installed. `clean -w` stops the
+extensions that play video wallpapers as well. Nothing is deleted, and macOS
+starts each process again when it next wants it, so this clears a slowdown
+rather than preventing the next one. `clean -h` lists the processes and says
+why each is there.
+
+Plex is asked to quit, so that it can close its library properly, and is only
+stopped by force if it is still running 10 seconds later.
+[`test/clean-test.sh`](test/clean-test.sh) checks all of this against
+stand-ins for the commands involved, so running it stops nothing.

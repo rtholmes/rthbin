@@ -1,0 +1,130 @@
+#!/bin/sh
+# https://github.com/rtholmes/rthbin
+# version 2026-12-03
+#
+# Stops a few macOS background processes that slow a Mac down, then restarts
+# Plex Media Server if it is installed. Nothing is deleted, and nothing stays
+# stopped: macOS starts each process again when it next wants it, so this
+# clears a slowdown rather than preventing the next one.
+#
+# Usage:
+#   clean       stop the processes and restart Plex
+#   clean -w    stop the video wallpaper extensions as well
+#   clean -h    show this help
+#
+# The processes stopped, each by force:
+#   Microsoft AutoUpdate          hard to close by hand
+#   mediaanalysisd                analyses the Photos library, and hogs the CPU
+#   corespotlightd                indexes what is inside apps, for Spotlight
+#   spotlightknowledged.updater   part of the same indexing
+#
+# The two for Spotlight build up hours of CPU time and a lot of memory over
+# days. Spotlight keeps its index on disk, so stopping them loses nothing,
+# though a search inside Mail, Messages, or Notes may miss things for a moment
+# afterwards.
+#
+# With -w, the extensions that play video wallpapers, which can get slow, are
+# stopped too:
+#   WallpaperAerialsExtension
+#   WallpaperVideoExtension       its name on older versions of macOS
+#
+# Plex Media Server is asked to quit, so that it can close its library
+# properly, and is only stopped by force if it is still running 10 seconds
+# later. It is opened again once it and its helpers have gone. If it is
+# installed somewhere other than /Applications, set CLEAN_PLEX_APP to the path
+# of the app.
+#
+# Microsoft AutoUpdate, mediaanalysisd, and the wallpaper extensions come from
+# https://discussions.apple.com/thread/255180158?answerId=260144680022#260144680022
+# and the two for Spotlight from seeing what had used the most CPU on a Mac
+# that had been up for 20 days.
+
+plex="Plex Media Server"
+plex_app="${CLEAN_PLEX_APP:-/Applications/$plex.app}"
+
+# How long Plex gets to quit when asked, and then to go when forced, in seconds.
+patience=10
+force_patience=5
+
+failed=0
+wallpaper=0
+
+for arg in "$@"; do
+	case "$arg" in
+	-w | --wallpaper) wallpaper=1 ;;
+	-h | --help)
+		sed -n '2,/^$/p' "$0" | sed -e '/^$/d' -e 's/^# \{0,1\}//'
+		exit 0
+		;;
+	*)
+		echo "usage: $(basename "$0") [-w] [-h]" >&2
+		exit 2
+		;;
+	esac
+done
+
+# Stops every process named exactly $1, by force, and says what happened.
+stop() {
+	if ! pgrep -x "$1" >/dev/null; then
+		echo "$1 is not running"
+	elif pkill -9 -x "$1"; then
+		echo "Stopped $1"
+	else
+		echo "Could not stop $1" >&2
+		failed=1
+	fi
+}
+
+# Succeeds while Plex Media Server or any helper it started is running. They
+# all run from inside its app, which the Plex player and Plexamp do not.
+plex_running() {
+	pgrep -f "$plex_app/" >/dev/null
+}
+
+# Waits up to $1 seconds for Plex and its helpers to exit, and fails if any is
+# still running then.
+wait_for_plex() {
+	waited=0
+	while plex_running; do
+		[ "$waited" -lt "$1" ] || return 1
+		sleep 1
+		waited=$((waited + 1))
+	done
+}
+
+# Stops Plex Media Server if it is running, then opens it. It is only opened
+# once nothing of the old one is left: opened any sooner, macOS takes it to be
+# running already and starts nothing.
+restart_plex() {
+	if pgrep -x "$plex" >/dev/null; then
+		echo "Asking $plex to quit"
+		# This is the quit its own menu sends. macOS asks once whether the
+		# terminal may control Plex; if that is refused, a TERM signal is the
+		# next most polite request.
+		osascript -e "quit app \"$plex\"" >/dev/null 2>&1 || pkill -TERM -x "$plex"
+	fi
+	if ! wait_for_plex "$patience"; then
+		echo "$plex is still running after $patience seconds, so stopping it by force"
+		pkill -9 -f "$plex_app/"
+		if ! wait_for_plex "$force_patience"; then
+			echo "Could not stop $plex, so it was not reopened" >&2
+			failed=1
+			return
+		fi
+	fi
+	echo "Opening $plex"
+	open -a "$plex_app" || failed=1
+}
+
+stop "Microsoft AutoUpdate"
+stop mediaanalysisd
+stop corespotlightd
+stop spotlightknowledged.updater
+if [ "$wallpaper" -eq 1 ]; then
+	stop WallpaperAerialsExtension
+	stop WallpaperVideoExtension
+fi
+[ ! -e "$plex_app" ] || restart_plex
+
+[ "$failed" -eq 0 ] || exit 1
+echo "Done."
